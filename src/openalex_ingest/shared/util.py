@@ -106,7 +106,7 @@ def parse_sources(value: list[str]) -> list[tuple[APIEnum, SourcePriority]]:
             else:
                 priority = getattr(SourcePriority, priority_str.upper())
             parsed_results.append((APIEnum(api_str.upper()), priority))
-        except (ValueError, KeyError):
+        except ValueError, KeyError:
             raise typer.BadParameter(
                 f"'{item}' is not in the format 'APIEnum,SourcePriority'. "
                 f'Valid APIs: {[e.value for e in APIEnum]}, '

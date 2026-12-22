@@ -5,7 +5,7 @@ from pathlib import Path
 from time import sleep
 
 import tqdm
-import httpx
+import httpx2 as httpx
 import typer
 import orjson as json
 
@@ -45,22 +45,22 @@ def update_solr(
 ) -> None:
     logger = get_logger(loglevel=loglevel, log_file=log_file, logger_name='ingest')
 
-    logging.info(f'Loading config from {config_file.resolve()}...')
+    logger.info(f'Loading config from {config_file.resolve()}...')
     if not config_file.exists():
         raise AssertionError(f'Config file does not exist at {config_file.resolve()}!')
     config = load_settings(config_file)
-    logging.info(f'Will use solr collection at: {config.OPENALEX.solr_url}')
+    logger.info(f'Will use solr collection at: {config.OPENALEX.solr_url}')
 
-    logging.info(
+    logger.info(
         'Please ensure you synced the snapshot via\n   $  aws s3 sync "s3://openalex/data/jsonl/works" "openalex-snapshot/data/jsonl/works" --no-sign-request --delete',
     )
 
     partitions = sorted(snapshot.glob('data/jsonl/works/**/*.gz'))
-    logging.info(f'Looks like there are {len(partitions):,} partitions.')
+    logger.info(f'Looks like there are {len(partitions):,} partitions.')
     partitions = [p for p in partitions if p.parent.name >= f'updated_date={filter_since}']
-    logging.info(f'Looks like there are {len(partitions):,} partitions after filtering for update >= {filter_since}.')
+    logger.info(f'Looks like there are {len(partitions):,} partitions after filtering for update >= {filter_since}.')
     partitions = partitions[skip_n_partitions:]
-    logging.info(f'Looks like there are {len(partitions):,} partitions after skipping the next {skip_n_partitions}.')
+    logger.info(f'Looks like there are {len(partitions):,} partitions after skipping the next {skip_n_partitions}.')
 
     logging.getLogger('root').setLevel(logging.WARNING)
 
@@ -115,8 +115,8 @@ def update_solr(
                             break
                         except (Exception, httpx.WriteTimeout, httpx.ReadTimeout, httpx.HTTPError, httpx.HTTPStatusError) as e:
                             if retry < (max_retry - 1):
-                                logging.error(e)
-                                logging.warning(f'Will try again in {retry * 60} seconds...')
+                                logger.error(e)
+                                logger.warning(f'Will try again in {retry * 60} seconds...')
                                 sleep(retry * 60)
                             else:
                                 n_failed += len(post_works)
@@ -141,7 +141,7 @@ def update_solr(
 
     commit(config.OPENALEX)
 
-    logging.info('Finished loading partitions!')
+    logger.info('Finished loading partitions!')
 
 
 if __name__ == '__main__':

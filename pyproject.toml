@@ -1,30 +1,32 @@
 [project]
 name = "openalex-ingest"
 version = "2.0.0"
-requires-python = ">=3.14"
+requires-python = ">=3.14,<3.16"
 
 dependencies = [
-    "orjson>=3,<4",
-    "sqlmodel>=0.0.38,<0.1",
-    "msgspec>=0.21.1,<1",
-    "unidecode>=1.4.0,<2",
+    "orjson~=3.13.0",
+    "sqlmodel~=0.0.51",
+    "msgspec~=0.23.0",
+    "unidecode~=1.4.0",
     #"nacsos_data[utils,scripts] @ git+ssh://git@gitlab.pik-potsdam.de/mcc-apsis/nacsos/nacsos-data.git@v0.24.50"
-    "nacsos_data[utils,scripts]"
+    "nacsos_data[utils,scripts]",
+    "httpx2~=2.18.1",
+    "tenacity~=9.2.1",
 ]
 
 [project.optional-dependencies]
 evaluation = [
-    "jupyter==1.1.1",
+    "jupyter~=1.1.1",
 ]
 
 [tool.uv.sources]
 #nacsos_data = { path = "../nacsos-data", editable = true }
 #nacsos_data =  { git = "https://gitlab.pik-potsdam.de/mcc-apsis/nacsos/nacsos-data.git", tag = "v0.24.55" }
-nacsos_data = { git = "git+ssh://git@gitlab.pik-potsdam.de/mcc-apsis/nacsos/nacsos-data.git", tag = "v0.24.55" }
+nacsos_data = { git = "git+ssh://git@gitlab.pik-potsdam.de/mcc-apsis/nacsos/nacsos-data.git", tag = "v0.24.62" }
 
 
 [build-system]
-requires = ["uv-build>=0.9.10,<=0.11.2"]
+requires = ["uv-build~=0.14.0"]
 build-backend = "uv_build"
 
 [project.scripts]
@@ -35,14 +37,14 @@ openalex_ingest = "openalex_ingest:main"
 
 [dependency-groups]
 dev = [
-    "pandera[io,pandas]>=0.32.0",
-    "ruff>=0.15.17",
+    "pandera[io,pandas]~=0.37.1",
+    "ruff~=0.17.8",
 ]
 
 [tool.ruff]
 line-length = 160
 indent-width = 4
-target-version = "py313"
+target-version = "py314"
 include = ["pyproject.toml", "src/**/*.py"]
 exclude = []
 
