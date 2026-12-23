@@ -19,12 +19,15 @@ from tenacity import (
     wait_exponential,
 )
 
-from nacsos_data.models.openalex import WorksSchema, strip_url
+from nacsos_data.models.openalex import NON_ALPHA, WorksSchema, strip_url, title_abstract
+from nacsos_data.util.conf import OpenAlexConfig
 from nacsos_data.util.academic.apis.openalex import translate_work_to_solr
 from openalex_ingest.shared.config import load_settings
-from openalex_ingest.shared.solr import commit
+from openalex_ingest.shared.solr import commit, write_api_update_to_solr
 from openalex_ingest.shared.util import get_logger
 
+MAX_RAW_RECORD_SIZE = 4048576
+BYTE2GB = 1073741824 # 1024 * 1024 * 1024
 
 class Collection(str, Enum):
     all = 'all'
@@ -114,14 +117,14 @@ def partition_reader(
             prog.set_postfix_str(
                 f'n_works={n_works:,}, '
                 f'n_added={n_added:,}, '
-                f'filesize={partition.stat().st_size / 1024 / 1024 / 1024:,.2f}GB, '
+                f'filesize={partition.stat().st_size / BYTE2GB:,.2f}GB, '
                 f'partition={"/".join(partition.parts[-2:])}',
             )
             with gzip.open(partition, 'rb') as f_in:
                 for line in f_in:
                     n_works += 1
-                    # Skip excessively long lines (>= 1MB)
-                    if len(line) >= 1048576:
+                    # Skip excessively long lines (>= 4MB)
+                    if len(line) >= MAX_RAW_RECORD_SIZE:
                         continue
                     work = WorksSchema.model_validate(json.loads(line))
                     if collection == Collection.base and work.is_xpac:
@@ -164,8 +167,8 @@ def update_solr(
 
     @with_retry(logger=logger)
     def _write_solr(
-        add_works: Iterable[bytes],
-        delete_ids: Iterable[str],
+        add_works: Iterable[bytes] | None = None,
+        delete_ids: Iterable[str] | None = None,
         commit_now: bool = False,
         timeout: int = 240,
     ) -> bool:
@@ -191,6 +194,9 @@ def update_solr(
     n_total = 0
     n_failed = 0
     n_uncommited = 0
+    write_api_update_to_solr
+    
+    n_kept = 0
     for batch in batched(
         partition_reader(
             snapshot=snapshot,
@@ -218,6 +224,7 @@ def update_solr(
     commit(config.OPENALEX)
 
     logger.info('Finished loading partitions!')
+    logger.info(f'Kept existing abstracts for {n_kept:,} updated works that arrived without one.')
 
     n_deletable = 0
     n_deleted = 0

@@ -1,10 +1,19 @@
 import orjson as json
 import logging
 from datetime import datetime
-from typing import Annotated, Generator, Iterator, Any
+from typing import Annotated, Generator, Iterator, Any, Iterable
 from itertools import batched
+from typing import Iterator, Annotated, Generator, Iterable, Callable, cast
 
-import httpx
+import httpx2
+import orjson as json
+from tenacity import (
+    before_sleep_log,
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
 import typer
 from nacsos_data.models.openalex import WorksSchema, title_abstract
 from nacsos_data.util.academic.apis.openalex import translate_work_to_solr
@@ -15,12 +24,35 @@ from nacsos_data.util.academic.apis import OpenAlexSolrAPI
 from .util import it_limit
 from .schema import Request
 
-logger = logging.getLogger('openalex.shared.solr')
+logger = logging.getLogger(__name__)
+TIMEOUT = 240
+
+
+def with_retry[**P, R](
+    attempts: int = 5,
+) -> Callable[[Callable[P, R]], Callable[P, R | bool]]:
+    retry_decorator = retry(
+        stop=stop_after_attempt(attempts),
+        wait=wait_exponential(multiplier=60, min=60, max=600),
+        retry=retry_if_exception_type((httpx2.HTTPError,)),
+        before_sleep=before_sleep_log(logger, logging.WARNING),
+        retry_error_callback=lambda _state: False,
+    )
+
+    def decorator(func: Callable[P, R]) -> Callable[P, R | bool]:
+        # tenacity's `retry` stubs are often loosely typed (`Callable[..., Any]`)
+        return cast(Callable[P, R | bool], retry_decorator(func))
+
+    return decorator
 
 
 def commit(conf: OpenAlexConfig):
     try:
-        httpx.post(f'{conf.SOLR_ENDPOINT}/api/collections/{conf.SOLR_COLLECTION}/update/json?commit=true', timeout=120, auth=conf.auth)
+        httpx2.post(
+            f'{conf.SOLR_ENDPOINT}/api/collections/{conf.SOLR_COLLECTION}/update/json?commit=true',
+            timeout=TIMEOUT,
+            # auth=conf.auth, # FIXME: add auth back in
+        )
     except Exception as e:
         logging.warning(f'Timed out on commit ({e})')
 
@@ -118,7 +150,7 @@ def write_cache_records_to_solr(
             n_uncommitted += 1
 
         try:
-            res = httpx.post(
+            res = httpx2.post(
                 f'{config.solr_url}/update/json',  # ?commit=true
                 headers={'Content-Type': 'application/json'},
                 content=f'[{buffer.decode()}]',
@@ -143,6 +175,7 @@ def write_cache_records_to_solr(
     return n_total, n_skipped
 
 
+
 def write_api_update_to_solr(
     config: OpenAlexConfig,
     works: Iterator[WorksSchema],
@@ -159,10 +192,10 @@ def write_api_update_to_solr(
         * if existing record has abstract and work has no abstract -> keep old abstract and set `abstract_source` to 'OpenAlex_old'
         * if abstract changed in any way, set the `abstract_date`
     """
-    res: httpx.Response | None = None
+    res: httpx2.Response | None = None
     try:
         solr_works = {w.id: translate_work_to_solr(w, source=w.abstract_source or 'OpenAlex', authorship_limit=50) for w in works}
-        res = httpx.post(
+        res = httpx2.post(
             f'{config.solr_url}/select',
             data={
                 'fq': ['abstract:*', f'id:({" OR ".join(solr_works.keys())})'],
@@ -188,18 +221,44 @@ def write_api_update_to_solr(
             if new_work['abstract'] != exising_work['abstract']:
                 solr_works[exising_work['id']]['abstract_date'] = timestamp
 
-        res = httpx.post(
+        res = httpx2.post(
             url=f'{config.solr_collections_url}/update/json?commit=true',
             timeout=240,
             headers={'Content-Type': 'application/json'},
             content=b'\n'.join([json.dumps(w) for w in solr_works.values()]).decode(),
         )
         res.raise_for_status()
-    except httpx.HTTPError as e:
+    except httpx2.HTTPError as e:
         if res:
             logger.error(res.text)
         logger.error(f'Failed to submit: {e}')
         logger.exception(e)
+
+
+@with_retry
+def delete_ids(
+    config: OpenAlexConfig,
+    ids: list[str],
+    commit_now: bool = False,
+    timeout: int = 240,
+) -> bool:
+    if len(ids) == 0:
+        return True
+    base_url = f'{config.SOLR_ENDPOINT}/api/collections/{config.SOLR_COLLECTION}/update/json'
+    content = json.dumps({'delete': ids})
+    params = {'commit': 'true'} if commit_now else None
+
+    res = httpx2.post(
+        url=base_url,
+        # auth=config.OPENALEX.auth,  # FIXME: add auth back in
+        content=content,
+        params=params,
+        timeout=timeout,
+        headers={'Content-Type': 'application/json'},
+    )
+    res.raise_for_status()
+    return True
+
 
 
 def check_openalex_ids(
@@ -209,7 +268,7 @@ def check_openalex_ids(
     fq = (fq or []) + [f'id:({" OR ".join(reference_ids)})']
     if check_abstract:
         fq.append('-abstract:*')
-    res = httpx.post(
+    res = httpx2.post(
         f'{config.solr_url}/select',
         data={
             'q': '*:*',
@@ -237,7 +296,7 @@ def random_sample(
         fq.append('abstract:*')
     if not include_xpac:
         fq.append('is_xpac:false')  #  OR -is_xpac:*
-    res = httpx.post(
+    res = httpx2.post(
         f'{config.solr_url}/select',
         data={'q': '*:*', 'fq': fq, 'fl': return_fields, 'rows': sample_size, 'sort': f'random_{seed} asc'} | (params or {}),
         timeout=60,
